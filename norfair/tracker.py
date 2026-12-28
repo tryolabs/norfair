@@ -638,9 +638,9 @@ class TrackedObject:
         if detection.scores is not None:
             assert len(detection.scores.shape) == 1
             points_over_threshold_mask = detection.scores > self.detection_threshold
-            matched_sensors_mask = np.array(
-                [(m,) * self.dim_points for m in points_over_threshold_mask]
-            ).flatten()
+            matched_sensors_mask = np.repeat(
+                points_over_threshold_mask, self.dim_points
+            )
             H_pos = np.diag(matched_sensors_mask).astype(
                 float
             )  # We measure x, y positions
@@ -659,12 +659,11 @@ class TrackedObject:
             np.expand_dims(detection.absolute_points.flatten(), 0).T, None, H
         )
 
-        detected_at_least_once_mask = np.array(
-            [(m,) * self.dim_points for m in self.detected_at_least_once_points]
-        ).flatten()
-        now_detected_mask = np.hstack(
-            (points_over_threshold_mask,) * self.dim_points
-        ).flatten()
+        # Repeat each point's mask for its consecutive coordinates in filter.x.
+        detected_at_least_once_mask = np.repeat(
+            self.detected_at_least_once_points, self.dim_points
+        )
+        now_detected_mask = np.repeat(points_over_threshold_mask, self.dim_points)
         first_detection_mask = np.logical_and(
             now_detected_mask, np.logical_not(detected_at_least_once_mask)
         )
