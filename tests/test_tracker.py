@@ -7,6 +7,7 @@ from norfair import (
     OptimizedKalmanFilterFactory,
     Tracker,
 )
+from norfair.distances import create_keypoints_voting_distance
 from norfair.utils import validate_points
 
 
@@ -213,6 +214,45 @@ def test_camera_motion(mock_coordinate_transformation):
             obj.get_estimate(absolute=True), validate_points(absolute_points)
         )
         np.testing.assert_almost_equal(obj.estimate, validate_points(relative_points))
+
+
+@pytest.mark.parametrize(
+    "filter_factory", [FilterPyKalmanFilterFactory(), OptimizedKalmanFilterFactory()]
+)
+@pytest.mark.parametrize("dim_points", [2, 3])
+@pytest.mark.parametrize("order", [[0, 1, 2, 3], [2, 3, 0, 1]])
+def test_first_detection_with_hidden_points(filter_factory, dim_points, order):
+    tracker = Tracker(
+        create_keypoints_voting_distance(50, 0.5),
+        distance_threshold=0.9,
+        initialization_delay=0,
+        detection_threshold=0.5,
+        filter_factory=filter_factory,
+    )
+    points = np.array(
+        [[520, 340, 20], [540, 380, 40], [500, 300, 60], [800, 900, 100]],
+        dtype=float,
+    )[:, :dim_points][order]
+    late = order.index(2)
+    hidden = order.index(3)
+    visible = np.array([i < 2 for i in order])
+    initial_points = np.where(visible[:, None], points, 0.0)
+
+    for _ in range(5):
+        (obj,) = tracker.update(
+            [Detection(initial_points, scores=np.where(visible, 0.9, 0.0))]
+        )
+    track_id = obj.id
+
+    # One new keypoint is detected, while another still has a low score.
+    visible[late] = True
+    (obj,) = tracker.update([Detection(points, scores=np.where(visible, 0.9, 0.0))])
+
+    assert obj.id == track_id
+    np.testing.assert_array_equal(obj.estimate[late], points[late])
+    np.testing.assert_array_equal(obj.estimate[hidden], np.zeros(dim_points))
+    np.testing.assert_array_equal(obj.estimate_velocity[late], np.zeros(dim_points))
+    np.testing.assert_allclose(obj.estimate[visible], points[visible])
 
 
 @pytest.mark.parametrize("delay", [0, 1, 3])
