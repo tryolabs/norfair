@@ -697,7 +697,7 @@ class TrackedObject:
             self.initializing_id,
         )
 
-    def _conditionally_add_to_past_detections(self, detection):
+    def _conditionally_add_to_past_detections(self, detection, age=None):
         """Adds detections into (and pops detections away) from `past_detections`
 
         It does so by keeping a fixed amount of past detections saved into each
@@ -706,12 +706,14 @@ class TrackedObject:
         """
         if self.past_detections_length == 0:
             return
+        if age is None:
+            age = self.age
         if len(self.past_detections) < self.past_detections_length:
-            detection.age = self.age
+            detection.age = age
             self.past_detections.append(detection)
-        elif self.age >= self.past_detections[0].age * self.past_detections_length:
+        elif age >= self.past_detections[0].age * self.past_detections_length:
             self.past_detections.pop(0)
-            detection.age = self.age
+            detection.age = age
             self.past_detections.append(detection)
 
     def merge(self, tracked_object):
@@ -727,8 +729,23 @@ class TrackedObject:
         )
         self.filter = tracked_object.filter
 
-        for past_detection in tracked_object.past_detections:
-            self._conditionally_add_to_past_detections(past_detection)
+        if tracked_object.past_detections:
+            # Express the candidate's detection ages on the surviving track's timeline.
+            age_offset = self.age - tracked_object.age
+            for past_detection in tracked_object.past_detections:
+                past_detection.age += age_offset
+
+            # The two histories can overlap in time. Replay them in chronological
+            # order so the normal bounded-history sampling policy still applies.
+            past_detections = sorted(
+                self.past_detections + tracked_object.past_detections,
+                key=lambda detection: detection.age,
+            )
+            self.past_detections.clear()
+            for past_detection in past_detections:
+                self._conditionally_add_to_past_detections(
+                    past_detection, age=past_detection.age
+                )
 
     def update_coordinate_transformation(
         self, coordinate_transformation: CoordinatesTransformation
