@@ -353,6 +353,73 @@ def test_reid_hit_counter():
     assert tracked_objects[0].id != obj_id
 
 
+@pytest.mark.parametrize(
+    "filter_factory", [FilterPyKalmanFilterFactory(), OptimizedKalmanFilterFactory()]
+)
+@pytest.mark.parametrize("past_detections_length", [0, 1, 4, 16])
+@pytest.mark.parametrize("overlap", [False, True])
+def test_reid_detection_history(filter_factory, past_detections_length, overlap):
+    def dist(new_obj, tracked_obj):
+        return np.linalg.norm(new_obj.estimate - tracked_obj.estimate)
+
+    tracker = Tracker(
+        distance_function="euclidean",
+        distance_threshold=1,
+        hit_counter_max=10,
+        initialization_delay=4,
+        filter_factory=filter_factory,
+        past_detections_length=past_detections_length,
+        reid_distance_function=dist,
+        reid_distance_threshold=5,
+        reid_hit_counter_max=10,
+    )
+
+    # The old track starts at frame 0, so its age is also the frame number.
+    def update(frame, positions):
+        return tracker.update(
+            [Detection(points=np.array([[x, x]]), data=frame) for x in positions]
+        )
+
+    for frame in range(5):
+        tracked_objects = update(frame, [1])
+    original_id = tracked_objects[0].id
+
+    if overlap:
+        # The candidate starts while the old track is still receiving detections.
+        frames = [[1, 3], [1, 3], [3]]
+        expected_ages = [0, 1, 2, 3, 4, 5, 5, 6, 6, 7]
+    else:
+        # The candidate starts after two frames with no detections.
+        frames = [[], [], [3], [3]]
+        expected_ages = [0, 1, 2, 3, 4, 7, 8]
+
+    for frame, positions in enumerate(frames, start=5):
+        tracked_objects = update(frame, positions)
+
+    assert len(tracker.tracked_objects) == len(tracked_objects) == 1
+    obj = tracked_objects[0]
+    assert obj.id == original_id
+    assert obj.age == frame
+
+    ages = [detection.age for detection in obj.past_detections]
+    assert ages == sorted(ages)
+    assert ages == [detection.data for detection in obj.past_detections]
+    assert len(ages) <= past_detections_length
+    if past_detections_length == 16:
+        assert ages == expected_ages
+    if past_detections_length:
+        assert len(ages) == min(past_detections_length, len(expected_ages))
+        assert obj.last_detection.age == frame
+
+    # Subsequent ordinary hits must still keep the bounded history ordered.
+    obj = update(frame + 1, [3])[0]
+    assert obj.id == original_id
+    ages = [detection.age for detection in obj.past_detections]
+    assert ages == sorted(ages)
+    assert ages == [detection.data for detection in obj.past_detections]
+    assert len(ages) <= past_detections_length
+
+
 # TODO tests list:
 #   - detections with different labels
 #   - partial matches where some points are missing
